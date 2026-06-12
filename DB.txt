@@ -1,0 +1,701 @@
+-- ============================================================
+--  SISTEMA HOSPITALARIO OPTIMIZADO PARA DJANGO ORM
+--  Base de datos PostgreSQL
+-- ============================================================
+
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- ============================================================
+-- MÓDULO: CONFIGURACIÓN BASE Y SEGURIDAD
+-- ============================================================
+
+CREATE TABLE roles (
+    id            UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name          VARCHAR(100) UNIQUE NOT NULL,
+    description   TEXT,
+    level         INTEGER      DEFAULT 1,
+    created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at    TIMESTAMP    NULL,
+    is_active     BOOLEAN      DEFAULT TRUE
+);
+
+CREATE TABLE permissions (
+    id            UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    module        VARCHAR(100) NOT NULL,
+    action        VARCHAR(100) NOT NULL,
+    description   TEXT,
+    created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (module, action)
+);
+
+CREATE TABLE role_permissions (
+    id              UUID    PRIMARY KEY DEFAULT uuid_generate_v4(),
+    role_id         UUID    NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    permission_id   UUID    NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (role_id, permission_id)
+);
+
+-- ============================================================
+-- MÓDULO: ESTRUCTURA HOSPITALARIA
+-- ============================================================
+
+CREATE TABLE departments (
+    id                  UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name                VARCHAR(150) NOT NULL,
+    description         TEXT,
+    floor               VARCHAR(50),
+    extension_number    VARCHAR(50),
+    department_head_id  UUID         NULL, -- FK diferida hacia employees
+    created_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at          TIMESTAMP    NULL,
+    is_active           BOOLEAN      DEFAULT TRUE
+);
+
+CREATE TABLE specialties (
+    id            UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name          VARCHAR(150) UNIQUE NOT NULL,
+    description   TEXT,
+    created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at    TIMESTAMP    NULL,
+    is_active     BOOLEAN      DEFAULT TRUE
+);
+
+CREATE TABLE rooms (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    room_number     VARCHAR(50)  UNIQUE NOT NULL,
+    floor           VARCHAR(50),
+    room_type       VARCHAR(100), -- 'ICU', 'GENERAL', 'PRIVATE', etc.
+    department_id   UUID         REFERENCES departments(id) ON DELETE SET NULL,
+    status          VARCHAR(50)  DEFAULT 'AVAILABLE',
+    daily_cost      NUMERIC(10,2) DEFAULT 0.00,
+    notes           TEXT,
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_room_status CHECK (status IN ('AVAILABLE', 'OCCUPIED', 'MAINTENANCE', 'RESERVED'))
+);
+
+CREATE TABLE beds (
+    id          UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    room_id     UUID        NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    bed_number  VARCHAR(50) NOT NULL,
+    status      VARCHAR(50) DEFAULT 'AVAILABLE',
+    notes       TEXT,
+    created_at  TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (room_id, bed_number),
+    CONSTRAINT chk_bed_status CHECK (status IN ('AVAILABLE', 'OCCUPIED', 'MAINTENANCE', 'RESERVED'))
+);
+
+-- ============================================================
+-- MÓDULO: ASEGURADORAS
+-- ============================================================
+
+CREATE TABLE insurance_providers (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name            VARCHAR(255) NOT NULL,
+    contact_phone   VARCHAR(50),
+    contact_email   VARCHAR(150),
+    address         TEXT,
+    coverage_notes  TEXT,
+    policy_notes    TEXT,
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at      TIMESTAMP    NULL,
+    is_active       BOOLEAN      DEFAULT TRUE
+);
+
+-- ============================================================
+-- MÓDULO: EMPLEADOS Y PACIENTES
+-- ============================================================
+
+CREATE TABLE employees (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    employee_code   VARCHAR(100) UNIQUE NOT NULL,
+    employee_type   VARCHAR(50)  NOT NULL DEFAULT 'ADMINISTRATIVE',
+    first_name      VARCHAR(100) NOT NULL,
+    last_name       VARCHAR(100) NOT NULL,
+    national_id     VARCHAR(50)  UNIQUE,
+    birth_date      DATE,
+    gender          VARCHAR(20),
+    phone           VARCHAR(50),
+    email           VARCHAR(150),
+    address         TEXT,
+    city            VARCHAR(100),
+    country         VARCHAR(100),
+    hire_date       DATE,
+    end_date        DATE,
+    salary          NUMERIC(12,2),
+    department_id   UUID         REFERENCES departments(id) ON DELETE SET NULL,
+    position        VARCHAR(150),
+    license_number  VARCHAR(100),
+    specialty_id    UUID         REFERENCES specialties(id) ON DELETE SET NULL,
+    supervisor_id   UUID         REFERENCES employees(id) ON DELETE SET NULL,
+    profile_photo   TEXT,
+    status          VARCHAR(50)  DEFAULT 'ACTIVE',
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at      TIMESTAMP    NULL,
+    is_active       BOOLEAN      DEFAULT TRUE,
+    CONSTRAINT chk_employee_type CHECK (employee_type IN ('DOCTOR', 'NURSE', 'ADMINISTRATIVE', 'TECHNICIAN', 'PHARMACIST', 'SUPPORT')),
+    CONSTRAINT chk_employee_gender CHECK (gender IN ('MALE', 'FEMALE', 'OTHER')),
+    CONSTRAINT chk_employee_status CHECK (status IN ('ACTIVE', 'INACTIVE', 'SUSPENDED'))
+);
+
+ALTER TABLE departments 
+    ADD CONSTRAINT fk_dept_head 
+    FOREIGN KEY (department_head_id) REFERENCES employees(id) ON DELETE SET NULL;
+
+CREATE TABLE employee_schedules (
+    id              UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    employee_id     UUID        NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    shift_type      VARCHAR(50) NOT NULL,
+    day_of_week     SMALLINT    NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
+    start_time      TIME        NOT NULL,
+    end_time        TIME        NOT NULL,
+    is_active       BOOLEAN     DEFAULT TRUE,
+    created_at      TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_shift_type CHECK (shift_type IN ('MORNING', 'AFTERNOON', 'NIGHT', 'FULL_DAY'))
+);
+
+CREATE TABLE patients (
+    id                          UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medical_record_number       VARCHAR(100) UNIQUE NOT NULL,
+    national_id                 VARCHAR(50)  UNIQUE,
+    first_name                  VARCHAR(100) NOT NULL,
+    middle_name                 VARCHAR(100),
+    last_name                   VARCHAR(100) NOT NULL,
+    second_last_name            VARCHAR(100),
+    birth_date                  DATE,
+    gender                      VARCHAR(20),
+    blood_type                  VARCHAR(10),
+    marital_status              VARCHAR(30),
+    nationality                 VARCHAR(100),
+    occupation                  VARCHAR(150),
+    email                       VARCHAR(150),
+    phone                       VARCHAR(50),
+    emergency_contact_name      VARCHAR(150),
+    emergency_contact_phone     VARCHAR(50),
+    emergency_contact_relation  VARCHAR(100),
+    address                     TEXT,
+    city                        VARCHAR(100),
+    province                    VARCHAR(100),
+    country                     VARCHAR(100),
+    insurance_provider_id       UUID         REFERENCES insurance_providers(id) ON DELETE SET NULL,
+    insurance_number            VARCHAR(100),
+    insurance_expiry_date       DATE,
+    allergies                   TEXT,
+    chronic_conditions          TEXT,
+    profile_photo               TEXT,
+    notes                       TEXT,
+    created_at                  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at                  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at                  TIMESTAMP    NULL,
+    is_active                   BOOLEAN      DEFAULT TRUE,
+    CONSTRAINT chk_patient_gender CHECK (gender IN ('MALE', 'FEMALE', 'OTHER')),
+    CONSTRAINT chk_patient_blood CHECK (blood_type IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')),
+    CONSTRAINT chk_patient_marital CHECK (marital_status IN ('SINGLE', 'MARRIED', 'DIVORCED', 'WIDOWED', 'OTHER'))
+);
+
+-- ============================================================
+-- MÓDULO: AUTENTICACIÓN Y AUDITORÍA
+-- ============================================================
+
+CREATE TABLE users (
+    id                  UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    username            VARCHAR(100) UNIQUE NOT NULL,
+    email               VARCHAR(150) UNIQUE NOT NULL,
+    password_hash       TEXT         NOT NULL,
+    first_name          VARCHAR(100),
+    last_name           VARCHAR(100),
+    phone               VARCHAR(50),
+    profile_photo       TEXT,
+    last_login          TIMESTAMP,
+    email_verified      BOOLEAN      DEFAULT FALSE,
+    two_factor_enabled  BOOLEAN      DEFAULT FALSE,
+    two_factor_secret   TEXT,
+    status              VARCHAR(50)  DEFAULT 'ACTIVE',
+    role_id             UUID         REFERENCES roles(id) ON DELETE SET NULL,
+    employee_id         UUID         REFERENCES employees(id) ON DELETE SET NULL,
+    patient_id          UUID         REFERENCES patients(id) ON DELETE SET NULL,
+    created_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at          TIMESTAMP    NULL,
+    is_active           BOOLEAN      DEFAULT TRUE,
+    CONSTRAINT chk_user_status CHECK (status IN ('ACTIVE', 'INACTIVE', 'SUSPENDED')),
+    CONSTRAINT chk_user_linked CHECK (
+        (employee_id IS NOT NULL AND patient_id IS NULL) OR
+        (patient_id IS NOT NULL AND employee_id IS NULL) OR
+        (employee_id IS NULL AND patient_id IS NULL)
+    )
+);
+
+CREATE TABLE user_sessions (
+    id              UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id         UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash      TEXT        NOT NULL,
+    ip_address      VARCHAR(50),
+    user_agent      TEXT,
+    expires_at      TIMESTAMP   NOT NULL,
+    revoked_at      TIMESTAMP   NULL,
+    created_at      TIMESTAMP   DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE audit_logs (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id         UUID         REFERENCES users(id) ON DELETE SET NULL,
+    action          VARCHAR(100) NOT NULL,
+    table_name      VARCHAR(100),
+    record_id       UUID,
+    old_values      JSONB,
+    new_values      JSONB,
+    ip_address      VARCHAR(50),
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
+-- MÓDULO: CLÍNICO (CITAS E HISTORIAS)
+-- ============================================================
+
+CREATE TABLE appointments (
+    id                      UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id              UUID        NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id               UUID        NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    specialty_id            UUID        REFERENCES specialties(id) ON DELETE SET NULL,
+    department_id           UUID        REFERENCES departments(id) ON DELETE SET NULL,
+    appointment_date        DATE        NOT NULL,
+    start_time              TIME        NOT NULL,
+    end_time                TIME        NOT NULL,
+    reason                  TEXT,
+    status                  VARCHAR(50) DEFAULT 'PENDING',
+    priority                INTEGER     DEFAULT 0,
+    notes                   TEXT,
+    cancellation_reason     TEXT,
+    cancelled_by            UUID        REFERENCES users(id) ON DELETE SET NULL,
+    checked_in_at           TIMESTAMP,
+    completed_at            TIMESTAMP,
+    created_by              UUID        REFERENCES users(id) ON DELETE SET NULL,
+    created_at              TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    updated_at              TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    deleted_at              TIMESTAMP   NULL,
+    is_active               BOOLEAN     DEFAULT TRUE,
+    CONSTRAINT chk_appointment_status CHECK (status IN ('PENDING', 'CONFIRMED', 'CANCELLED', 'COMPLETED', 'NO_SHOW'))
+);
+
+CREATE TABLE medical_records (
+    id                      UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id              UUID        NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id               UUID        NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    appointment_id          UUID        REFERENCES appointments(id) ON DELETE SET NULL,
+    chief_complaint         TEXT,
+    current_illness         TEXT,
+    physical_examination    TEXT,
+    diagnosis               TEXT,
+    treatment_plan          TEXT,
+    observations            TEXT,
+    follow_up_date          DATE,
+    status                  VARCHAR(50) DEFAULT 'OPEN',
+    is_confidential         BOOLEAN     DEFAULT FALSE,
+    created_at              TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    updated_at              TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    deleted_at              TIMESTAMP   NULL,
+    is_active               BOOLEAN     DEFAULT TRUE
+);
+
+CREATE TABLE vital_signs (
+    id                  UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medical_record_id   UUID         NOT NULL REFERENCES medical_records(id) ON DELETE CASCADE,
+    patient_id          UUID         NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    blood_pressure      VARCHAR(50),
+    heart_rate          INTEGER,
+    respiratory_rate    INTEGER,
+    temperature         NUMERIC(5,2),
+    oxygen_saturation   NUMERIC(5,2),
+    weight              NUMERIC(6,2),
+    height              NUMERIC(6,2),
+    bmi                 NUMERIC(6,2) GENERATED ALWAYS AS 
+        (CASE WHEN height > 0 THEN ROUND((weight / ((height/100) * (height/100)))::NUMERIC, 2) ELSE NULL END) STORED,
+    pain_scale          SMALLINT     CHECK (pain_scale BETWEEN 0 AND 10),
+    notes               TEXT,
+    recorded_by         UUID         REFERENCES employees(id) ON DELETE SET NULL,
+    created_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE diagnoses (
+    id                  UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medical_record_id   UUID         NOT NULL REFERENCES medical_records(id) ON DELETE CASCADE,
+    icd_code            VARCHAR(50),
+    diagnosis_name      VARCHAR(255) NOT NULL,
+    diagnosis_type      VARCHAR(100), -- 'PRIMARY', 'SECONDARY', 'DIFFERENTIAL'
+    is_chronic          BOOLEAN      DEFAULT FALSE,
+    notes               TEXT,
+    created_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE patient_medical_history (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id      UUID         NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    history_type    VARCHAR(100) NOT NULL, -- 'SURGICAL', 'FAMILY', 'ALLERGY', etc.
+    description     TEXT         NOT NULL,
+    date_occurred   DATE,
+    notes           TEXT,
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
+-- MÓDULO: HOSPITALIZACIÓN Y URGENCIAS
+-- ============================================================
+
+CREATE TABLE admissions (
+    id                  UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id          UUID        NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id           UUID        NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    bed_id              UUID        REFERENCES beds(id) ON DELETE SET NULL,
+    medical_record_id   UUID        REFERENCES medical_records(id) ON DELETE SET NULL,
+    admission_date      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    discharge_date      TIMESTAMP,
+    reason              TEXT,
+    status              VARCHAR(50) DEFAULT 'ACTIVE',
+    discharge_notes     TEXT,
+    notes               TEXT,
+    created_at          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_admission_status CHECK (status IN ('ACTIVE', 'DISCHARGED', 'TRANSFERRED', 'DECEASED'))
+);
+
+CREATE TABLE bed_transfers (
+    id              UUID      PRIMARY KEY DEFAULT uuid_generate_v4(),
+    admission_id    UUID      NOT NULL REFERENCES admissions(id) ON DELETE CASCADE,
+    from_bed_id     UUID      REFERENCES beds(id) ON DELETE SET NULL,
+    to_bed_id       UUID      NOT NULL REFERENCES beds(id) ON DELETE CASCADE,
+    transfer_reason TEXT,
+    transferred_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    transferred_by  UUID      REFERENCES employees(id) ON DELETE SET NULL
+);
+
+CREATE TABLE emergency_cases (
+    id                  UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id          UUID        REFERENCES patients(id) ON DELETE SET NULL,
+    unknown_patient     BOOLEAN     DEFAULT FALSE,
+    temporary_name      VARCHAR(200),
+    attended_by         UUID        REFERENCES employees(id) ON DELETE SET NULL,
+    level               VARCHAR(50) NOT NULL,
+    arrival_time        TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    triage_time         TIMESTAMP,
+    chief_complaint     TEXT,
+    triage_notes        TEXT,
+    disposition         VARCHAR(100), -- 'ADMITTED', 'DISCHARGED', etc.
+    admission_id        UUID        REFERENCES admissions(id) ON DELETE SET NULL,
+    created_at          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_emergency_level CHECK (level IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL'))
+);
+
+-- ============================================================
+-- MÓDULO: LABORATORIO Y CIRUGÍAS
+-- ============================================================
+
+CREATE TABLE lab_tests (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code            VARCHAR(100) UNIQUE NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    category        VARCHAR(100),
+    description     TEXT,
+    unit            VARCHAR(50),
+    reference_range VARCHAR(100),
+    cost            NUMERIC(10,2) DEFAULT 0.00,
+    preparation     TEXT,
+    is_active       BOOLEAN      DEFAULT TRUE,
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE lab_orders (
+    id                  UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medical_record_id   UUID        REFERENCES medical_records(id) ON DELETE SET NULL,
+    patient_id          UUID        NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id           UUID        NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    order_date          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    status              VARCHAR(50) DEFAULT 'REQUESTED',
+    priority            VARCHAR(50) DEFAULT 'NORMAL',
+    notes               TEXT,
+    created_at          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_lab_status CHECK (status IN ('REQUESTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'))
+);
+
+CREATE TABLE lab_order_items (
+    id              UUID    PRIMARY KEY DEFAULT uuid_generate_v4(),
+    lab_order_id    UUID    NOT NULL REFERENCES lab_orders(id) ON DELETE CASCADE,
+    lab_test_id     UUID    NOT NULL REFERENCES lab_tests(id) ON DELETE CASCADE,
+    result_value    TEXT,
+    result_notes    TEXT,
+    is_abnormal     BOOLEAN DEFAULT FALSE,
+    completed_at    TIMESTAMP,
+    performed_by    UUID    REFERENCES employees(id) ON DELETE SET NULL,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE surgeries (
+    id                  UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id          UUID         NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    lead_surgeon_id     UUID         NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    room_id             UUID         REFERENCES rooms(id) ON DELETE SET NULL,
+    admission_id        UUID         REFERENCES admissions(id) ON DELETE SET NULL,
+    surgery_type        VARCHAR(255) NOT NULL,
+    icd_code            VARCHAR(50),
+    scheduled_at        TIMESTAMP    NOT NULL,
+    started_at          TIMESTAMP,
+    ended_at            TIMESTAMP,
+    status              VARCHAR(50)  DEFAULT 'SCHEDULED',
+    anesthesia_type     VARCHAR(100),
+    pre_op_notes        TEXT,
+    post_op_notes       TEXT,
+    complications       TEXT,
+    created_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_surgery_status CHECK (status IN ('SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'POSTPONED'))
+);
+
+CREATE TABLE surgery_team (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    surgery_id      UUID         NOT NULL REFERENCES surgeries(id) ON DELETE CASCADE,
+    employee_id     UUID         NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    role            VARCHAR(100) NOT NULL, -- 'SURGEON', 'ANESTHESIOLOGIST', etc.
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (surgery_id, employee_id)
+);
+
+-- ============================================================
+-- MÓDULO: FARMACIA
+-- ============================================================
+
+CREATE TABLE medications (
+    id                    UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code                  VARCHAR(100) UNIQUE NOT NULL,
+    name                  VARCHAR(255) NOT NULL,
+    generic_name          VARCHAR(255),
+    manufacturer          VARCHAR(255),
+    category              VARCHAR(100),
+    concentration         VARCHAR(100),
+    presentation          VARCHAR(100),
+    requires_prescription BOOLEAN      DEFAULT TRUE,
+    controlled_substance  BOOLEAN      DEFAULT FALSE,
+    stock_quantity        INTEGER      DEFAULT 0,
+    minimum_stock         INTEGER      DEFAULT 0,
+    purchase_price        NUMERIC(10,2) DEFAULT 0.00,
+    sale_price            NUMERIC(10,2) DEFAULT 0.00,
+    notes                 TEXT,
+    created_at            TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at            TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at            TIMESTAMP    NULL,
+    is_active             BOOLEAN      DEFAULT TRUE
+);
+
+CREATE TABLE medication_batches (
+    id                  UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medication_id       UUID         NOT NULL REFERENCES medications(id) ON DELETE CASCADE,
+    batch_number        VARCHAR(100) NOT NULL,
+    quantity            INTEGER      NOT NULL DEFAULT 0,
+    expiration_date     DATE         NOT NULL,
+    purchase_price      NUMERIC(10,2) DEFAULT 0.00,
+    received_at         TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    supplier            VARCHAR(255),
+    is_active           BOOLEAN      DEFAULT TRUE,
+    UNIQUE (medication_id, batch_number)
+);
+
+CREATE TABLE medication_stock_movements (
+    id              UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medication_id   UUID        NOT NULL REFERENCES medications(id) ON DELETE CASCADE,
+    batch_id        UUID        REFERENCES medication_batches(id) ON DELETE SET NULL,
+    movement_type   VARCHAR(50) NOT NULL,
+    quantity        INTEGER     NOT NULL,
+    reference_type  VARCHAR(100),
+    reference_id    UUID,
+    performed_by    UUID        REFERENCES employees(id) ON DELETE SET NULL,
+    notes           TEXT,
+    created_at      TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_movement_type CHECK (movement_type IN ('IN', 'OUT', 'ADJUSTMENT', 'EXPIRED', 'RETURNED'))
+);
+
+CREATE TABLE prescriptions (
+    id                  UUID      PRIMARY KEY DEFAULT uuid_generate_v4(),
+    medical_record_id   UUID      REFERENCES medical_records(id) ON DELETE SET NULL,
+    doctor_id           UUID      NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    patient_id          UUID      NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    issue_date          DATE      NOT NULL DEFAULT CURRENT_DATE,
+    expiry_date         DATE,
+    is_dispensed        BOOLEAN   DEFAULT FALSE,
+    dispensed_at        TIMESTAMP,
+    dispensed_by        UUID      REFERENCES employees(id) ON DELETE SET NULL,
+    notes               TEXT,
+    created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE prescription_items (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    prescription_id UUID         NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+    medication_id   UUID         NOT NULL REFERENCES medications(id) ON DELETE CASCADE,
+    dosage          VARCHAR(100),
+    frequency       VARCHAR(100),
+    duration        VARCHAR(100),
+    quantity        INTEGER      NOT NULL DEFAULT 1,
+    instructions    TEXT,
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
+-- MÓDULO: FACTURACIÓN
+-- ============================================================
+
+CREATE TABLE invoices (
+    id                     UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id             UUID         NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    invoice_number         VARCHAR(100) UNIQUE NOT NULL,
+    appointment_id         UUID         REFERENCES appointments(id) ON DELETE SET NULL,
+    admission_id           UUID         REFERENCES admissions(id) ON DELETE SET NULL,
+    insurance_provider_id  UUID         REFERENCES insurance_providers(id) ON DELETE SET NULL,
+    insurance_claim_number VARCHAR(100),
+    subtotal               NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    tax                    NUMERIC(12,2) DEFAULT 0.00,
+    discount               NUMERIC(12,2) DEFAULT 0.00,
+    insurance_coverage     NUMERIC(12,2) DEFAULT 0.00,
+    total                  NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    patient_balance        NUMERIC(12,2) DEFAULT 0.00,
+    payment_status         VARCHAR(50)  DEFAULT 'PENDING',
+    payment_method         VARCHAR(100),
+    issue_date             DATE         NOT NULL DEFAULT CURRENT_DATE,
+    due_date               DATE,
+    paid_at                TIMESTAMP,
+    notes                  TEXT,
+    created_by             UUID         REFERENCES users(id) ON DELETE SET NULL,
+    created_at             TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at             TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_payment_status CHECK (payment_status IN ('PENDING', 'PAID', 'PARTIAL', 'CANCELLED', 'REFUNDED'))
+);
+
+CREATE TABLE invoice_items (
+    id              UUID          PRIMARY KEY DEFAULT uuid_generate_v4(),
+    invoice_id      UUID          NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    item_type       VARCHAR(100)  NOT NULL, -- 'CONSULTATION', 'LAB', etc.
+    description     TEXT          NOT NULL,
+    quantity        NUMERIC(10,2) NOT NULL DEFAULT 1.00,
+    unit_price      NUMERIC(10,2) NOT NULL,
+    discount        NUMERIC(10,2) DEFAULT 0.00,
+    total           NUMERIC(10,2) NOT NULL,
+    reference_id    UUID,
+    created_at      TIMESTAMP     DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE payments (
+    id              UUID          PRIMARY KEY DEFAULT uuid_generate_v4(),
+    invoice_id      UUID          NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    amount          NUMERIC(12,2) NOT NULL,
+    payment_method  VARCHAR(100)  NOT NULL, -- 'CASH', 'CARD', etc.
+    reference_code  VARCHAR(100),
+    paid_at         TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+    received_by     UUID          REFERENCES employees(id) ON DELETE SET NULL,
+    notes           TEXT,
+    created_at      TIMESTAMP     DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
+-- MÓDULO: NOTIFICACIONES
+-- ============================================================
+
+CREATE TABLE notifications (
+    id              UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id         UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type            VARCHAR(50)  NOT NULL,
+    title           VARCHAR(255) NOT NULL,
+    body            TEXT,
+    reference_id    UUID,
+    reference_type  VARCHAR(100),
+    is_read         BOOLEAN      DEFAULT FALSE,
+    read_at         TIMESTAMP,
+    created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_notification_type CHECK (type IN ('APPOINTMENT', 'LAB_RESULT', 'PRESCRIPTION', 'BILLING', 'EMERGENCY', 'GENERAL'))
+);
+
+-- ============================================================
+-- ÍNDICES DE RENDIMIENTO Y TRIGGERS (IDÉNTICOS AL ORIGINAL)
+-- ============================================================
+
+CREATE INDEX idx_users_email               ON users(email);
+CREATE INDEX idx_users_status              ON users(status);
+CREATE INDEX idx_patients_national_id      ON patients(national_id);
+CREATE INDEX idx_patients_medical_record   ON patients(medical_record_number);
+CREATE INDEX idx_patients_last_name        ON patients(last_name);
+CREATE INDEX idx_employees_type            ON employees(employee_type);
+CREATE INDEX idx_employees_department      ON employees(department_id);
+CREATE INDEX idx_employees_specialty       ON employees(specialty_id);
+CREATE INDEX idx_appointments_date         ON appointments(appointment_date);
+CREATE INDEX idx_appointments_patient      ON appointments(patient_id);
+CREATE INDEX idx_appointments_doctor       ON appointments(doctor_id);
+CREATE INDEX idx_appointments_status       ON appointments(status);
+CREATE INDEX idx_medical_records_patient   ON medical_records(patient_id);
+CREATE INDEX idx_medical_records_doctor    ON medical_records(doctor_id);
+CREATE INDEX idx_vital_signs_patient       ON vital_signs(patient_id);
+CREATE INDEX idx_lab_orders_patient        ON lab_orders(patient_id);
+CREATE INDEX idx_lab_orders_status         ON lab_orders(status);
+CREATE INDEX idx_medications_code          ON medications(code);
+CREATE INDEX idx_medications_name          ON medications(name);
+CREATE INDEX idx_medication_batches_expiry ON medication_batches(expiration_date);
+CREATE INDEX idx_admissions_patient        ON admissions(patient_id);
+CREATE INDEX idx_admissions_status         ON admissions(status);
+CREATE INDEX idx_invoices_patient          ON invoices(patient_id);
+CREATE INDEX idx_invoices_status           ON invoices(payment_status);
+CREATE INDEX idx_invoices_number           ON invoices(invoice_number);
+CREATE INDEX idx_emergency_level           ON emergency_cases(level);
+CREATE INDEX idx_emergency_arrival         ON emergency_cases(arrival_time);
+CREATE INDEX idx_audit_user                ON audit_logs(user_id);
+CREATE INDEX idx_audit_table               ON audit_logs(table_name);
+CREATE INDEX idx_audit_created             ON audit_logs(created_at);
+CREATE INDEX idx_notifications_user        ON notifications(user_id);
+CREATE INDEX idx_notifications_unread      ON notifications(user_id) WHERE is_read = FALSE;
+
+CREATE OR REPLACE FUNCTION fn_update_timestamp()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    FOR t IN
+        SELECT table_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND column_name = 'updated_at'
+        ORDER BY table_name
+    LOOP
+        EXECUTE format(
+            'CREATE TRIGGER trg_update_%I BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION fn_update_timestamp();',
+            t, t
+        );
+    END LOOP;
+END;
+$$;
+
+-- SEED MÍNIMO
+INSERT INTO roles (name, description, level) VALUES
+    ('SUPERADMIN', 'Acceso total al sistema', 10),
+    ('ADMIN', 'Administrador hospitalario', 9),
+    ('DOCTOR', 'Médico tratante', 7),
+    ('NURSE', 'Personal de enfermería', 6),
+    ('PHARMACIST', 'Farmacéutico', 5),
+    ('LAB_TECHNICIAN', 'Técnico de laboratorio', 5),
+    ('RECEPTIONIST', 'Recepcionista / Admisiones', 4),
+    ('BILLING', 'Personal de facturación', 4),
+    ('PATIENT', 'Portal de paciente', 1);
+
+INSERT INTO specialties (name) VALUES
+    ('Medicina General'), ('Cardiología'), ('Neurología'), ('Pediatría'), ('Ginecología'),
+    ('Ortopedia'), ('Oftalmología'), ('Dermatología'), ('Psiquiatría'), ('Endocrinología'),
+    ('Gastroenterología'), ('Urología'), ('Oncología'), ('Nefrología'), ('Neumología'),
+    ('Infectología'), ('Anestesiología'), ('Cirugía General'), ('Medicina de Emergencias'), ('Radiología');
